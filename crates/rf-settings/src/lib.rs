@@ -1577,9 +1577,7 @@ pub struct Settings {
     /// a download mark, because that way of opening it ends before the app looks. On: the file goes to the app through the shell,
     /// as "Open with" does, and Windows does not ask; Previous and Next stay inside that one picture.
     pub open_packaged_alone: bool,
-    /// Closing the last window keeps rustyfiles in the notification area (Files' "leave app
-    /// running in the background"): the next window opens instantly. On for a new install since 2026-12-10 (a folder opened from
-    /// scratch took several times as long, and the speed tests people ran showed that start); a settings file keeps its own value.
+    /// Keep rustyfiles in the notification area after the last window closes only if the user asks.
     pub run_in_background: bool,
     /// Keep running in the background without showing an icon in the notification area (issue 2504). Off by default so existing
     /// behaviour stays unchanged.
@@ -3037,7 +3035,7 @@ pub struct Settings {
     pub ferry_inbox: String,
     /// Where HyperDownload puts what the browsers hand it; empty: the Downloads folder (HyperDownload issues 1 and 3).
     pub hd_downloads: String,
-    /// Files from a trusted device are taken without asking, into the folder above (on).
+    /// Files from a trusted device are taken without asking, into the folder above (off by default).
     pub ferry_auto_accept_trusted: bool,
     // ---- Settings' own memory (the settings redesign, design 4.2 and 6.8; kept by every reset and left out of an export)
     /// The last settings changed, newest first, at most 20: (the field, its value before the change as TOML, when in ms). The
@@ -3260,12 +3258,12 @@ impl Default for Settings {
             accent_commandbar: false,
             open_rules: Vec::new(),
             open_packaged_alone: false,
-            run_in_background: true,
+            run_in_background: false,
             hide_tray_icon: false,
             show_perf_info: false,
             notify_long_ops: true,
             sound_long_ops: false,
-            auto_update: true,
+            auto_update: false,
             beta_updates: UpdateChannel::Stable,
             dismissed_update: None,
             show_whats_new: true,
@@ -3832,7 +3830,7 @@ impl Default for Settings {
             ferry_name: String::new(),
             ferry_inbox: String::new(),
             hd_downloads: String::new(),
-            ferry_auto_accept_trusted: true,
+            ferry_auto_accept_trusted: false,
             settings_recent: Vec::new(),
             settings_page: String::new(),
         }
@@ -4398,19 +4396,8 @@ impl Settings {
             }
             self.adaptive_offered = true;
         }
-        // Running in the background became a new install's default in 1.2.0, but a file from before keeps the `false` the old default
-        // wrote into it, so nearly nobody who updated got the fast start, and the speed tests people shared showed the slow one. The file
-        // cannot tell "never touched" from "turned off"; what can: before 1.2.0 the switch was off unless someone turned it on, so a
-        // `false` from an install that began then is almost always the old default. Turned on once, with a notice that turns it off again
-        // in one click; kept off where it is a choice: an install that began with 1.2.0 or later, and anyone who answered the tip that
-        // offers it. Test copies never stamp a first start, so they are left alone (the speed test's cold copy keeps it off).
-        if !self.background_offered {
-            if !self.run_in_background && background_off_is_old_default(self.first_start_ms, &self.tips_done) {
-                self.run_in_background = true;
-                self.background_notice_due = true;
-            }
-            self.background_offered = true;
-        }
+        // Retire the old migration without changing the user’s choice.
+        self.background_offered = true;
         // The minimize flight became the default with the Dock on 2026-12-19 (the user's decision). Before, it was off by default, and a
         // file that says `false` mostly says nothing more than that: on an install from before then it is turned on, once. The cost,
         // which the user accepted: someone who had turned it off on purpose sees it on once and turns it off again.
@@ -5100,5 +5087,32 @@ mod menu_classic_style_tests {
         let text = toml::to_string_pretty(&s).unwrap();
         assert!(text.contains("classic_style = true"), "{text}");
         assert!(Settings::parse_lenient(&text).unwrap().menu.classic_style);
+    }
+}
+
+#[cfg(test)]
+mod privacy_defaults {
+    use super::Settings;
+
+    #[test]
+    fn fresh_settings_require_opt_in() {
+        let mut settings = Settings::default();
+        settings.migrate();
+        assert!(!settings.run_in_background);
+        assert!(!settings.auto_update);
+        assert!(!settings.ferry_enabled);
+        assert!(!settings.ferry_auto_accept_trusted);
+    }
+
+    #[test]
+    fn upgrading_keeps_background_choice() {
+        for enabled in [false, true] {
+            let mut settings = Settings::default();
+            settings.first_start_ms = 1;
+            settings.background_offered = false;
+            settings.run_in_background = enabled;
+            settings.migrate();
+            assert_eq!(settings.run_in_background, enabled);
+        }
     }
 }
